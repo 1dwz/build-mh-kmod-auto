@@ -565,6 +565,10 @@ static int mh_try_code(int pid, u64 at, const u32 *insn, u32 nbytes)
 	u8 back[16];
 	u32 zb[4] = { 0, 0, 0, 0 };
 
+	/* 只接受 4/8/12 字节（1–3 条指令）：别的值一律拒绝，不再“部分成功当成功”。 */
+	if (nbytes != 4 && nbytes != 8 && nbytes != 12)
+		return -EINVAL;
+
 	if (mh_xmm(pid, (unsigned long)at, (void *)insn, (int)nbytes, 1) != (int)nbytes)
 		return -EIO;
 	if (mh_xmm(pid, (unsigned long)at, back, (int)nbytes, 0) != (int)nbytes)
@@ -686,7 +690,9 @@ static int mh_target_for(int pid, const u32 *pw, u32 pn, u64 *out)
 		return 0;
 	}
 	{
-		u64 at = mh_stub_place(pid, pw, pn);
+		/* 踩过的坑：第三参是**字节数**（pn 是指令条数）。传 pn 只会写 3 字节、
+		 * 回读也只校 3 字节，stub 后半截保持 0，日志看着“应用成功”实际乱跳。 */
+		u64 at = mh_stub_place(pid, pw, pn * 4);
 
 		if (!at)
 			return MH_E_STUB_FAIL;
