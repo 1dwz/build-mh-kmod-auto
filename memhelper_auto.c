@@ -574,6 +574,18 @@ static int mh_try_code(int pid, u64 at, const u32 *insn, u32 nbytes)
 		return -EIO;
 	}
 	mh_flush_icache(pid, (unsigned long)at, nbytes);
+	/* 归因用：刷完立刻再读一遍。如果这里就已经不对，问题在写/刷路径；
+	 * 这里还对、用户态却读到 0，那是后续有东西把页改回去了。 */
+	{
+		u8 v[16];
+		int g = mh_xmm(pid, (unsigned long)at, v, (int)nbytes, 0);
+
+		pr_info("%s: AUTO stub-verify %llx got=%d want=%08x/%08x/%08x back=%08x/%08x/%08x\n",
+			TAG, at, g, insn[0], nbytes > 4 ? insn[1] : 0,
+			nbytes > 8 ? insn[2] : 0,
+			g >= 4 ? rd32(v) : 0, g >= 8 ? rd32(v + 4) : 0,
+			g >= 12 ? rd32(v + 8) : 0);
+	}
 	return 0;
 }
 
