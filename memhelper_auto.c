@@ -51,6 +51,7 @@
 #include <linux/dcache.h>
 #include <linux/pid.h>
 #include <linux/errno.h>
+#include <linux/ktime.h>
 
 #include "memhelper_auto.h"
 #include "memhelper_resolve.h"
@@ -785,6 +786,7 @@ static int mh_apply_one(int pid, int pkgi, u32 idx)
 	char cls[80], mth[64], sig[40];
 	struct mh_art_res res;
 	int slot = -1, i, rc;
+	u64 t_r0, t_r1, t_g0 = 0, t_g1 = 0;
 
 	/* 已经是「已施加」或「已拒绝」的 (pkg,pid,rule) 就跳过，绝不重复写 */
 	for (i = 0; i < MH_AR_MAX_SLOT; i++) {
@@ -819,7 +821,13 @@ static int mh_apply_one(int pid, int pkgi, u32 idx)
 		}
 	}
 
+	t_r0 = ktime_get_ns();
 	rc = mh_art_resolve(pid, cls, mth, sig, &res);
+	t_r1 = ktime_get_ns();
+	/* 归因用：resolve 到底占了多少时间（含失败尝试）——N4 的瓶颈就在这一行 */
+	if (mh_ar_stat.errors < 40)
+		pr_info("%s: AUTO resolve pkg=%s rule=%u pid=%d rc=%d rms=%llu\n",
+			TAG, pk->name, idx, pid, rc, (t_r1 - t_r0) / 1000000ULL);
 	if (rc)
 		goto fail;
 
@@ -844,7 +852,9 @@ static int mh_apply_one(int pid, int pkgi, u32 idx)
 		if (rc)
 			goto refuse;
 
+		t_g0 = ktime_get_ns();
 		rc = mh_target_for(pid, pw, (u32)nw, &target);
+		t_g1 = ktime_get_ns();
 		if (rc)
 			goto fail;              /* -EAGAIN 也在 fail 里被静默放过 */
 
@@ -912,9 +922,11 @@ static int mh_apply_one(int pid, int pkgi, u32 idx)
 	mh_ar_stat.applied++;
 	mh_ar_stat.last_pid = pid;
 	mh_ar_stat.last_rule = idx;
-	pr_info("%s: AUTO pkg=%s rule=%u pid=%d %s.%s%s applied=%u pkg_applied=%u\n",
+	pr_info("%s: AUTO pkg=%s rule=%u pid=%d %s.%s%s applied=%u pkg_applied=%u rms=%llu gms=%llu\n",
 		TAG, pk->name, idx, pid, cls, mth, sig,
-		mh_ar_stat.applied, pk->applied);
+		mh_ar_stat.applied, pk->applied,
+		(t_r1 - t_r0) / 1000000ULL,
+		(t_g1 - t_g0) / 1000000ULL);
 	return 0;
 
 refuse:
